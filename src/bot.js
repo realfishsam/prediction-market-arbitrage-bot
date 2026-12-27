@@ -96,12 +96,20 @@ export class ArbitrageBot {
 
         const tradeAmountCents = this.config.tradingMode === 'YOLO' ? 1000 : this.config.tradeAmountCents;
 
-        // Calculate contract amount based on price (contracts = tradeAmountCents / priceInCents)
         const polyPrice = opportunity.polymarketSide === 'YES' ? opportunity.polymarketOutcome.yesPrice : opportunity.polymarketOutcome.noPrice;
         const kalshiPrice = opportunity.kalshiSide === 'YES' ? opportunity.kalshiOutcome.yesPrice : opportunity.kalshiOutcome.noPrice;
 
-        const polyContracts = Math.floor(tradeAmountCents / (polyPrice || 1));
-        const kalshiContracts = Math.floor(tradeAmountCents / (kalshiPrice || 1));
+        // A synthetic arb is only hedged when both legs hold the same number of contracts.
+        // One YES + NO pair always pays out 100¢, so size pairs from the combined cost per pair.
+        const pairCost = polyPrice + kalshiPrice;
+        const contracts = pairCost > 0 ? Math.floor(tradeAmountCents / pairCost) : 0;
+        if (contracts < 1) {
+            console.log(`[SKIP] Budget of ${tradeAmountCents}¢ cannot cover one hedged pair at ${polyPrice}¢ + ${kalshiPrice}¢\n`);
+            return false;
+        }
+
+        const polyContracts = contracts;
+        const kalshiContracts = contracts;
 
         const polyOutcomeId = opportunity.polymarketSide === 'YES' ? opportunity.polymarketOutcome.yesId : opportunity.polymarketOutcome.noId;
         const kalshiOutcomeId = opportunity.kalshiSide === 'YES' ? opportunity.kalshiOutcome.yesId : opportunity.kalshiOutcome.noId;

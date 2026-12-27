@@ -125,12 +125,12 @@ describe('ArbitrageBot', () => {
 
             expect(success).toBe(true);
 
-            // Verify Polymarket Order
+            // Verify Polymarket Order (paired sizing: floor(1000 / (40 + 50)) = 11 contracts)
             expect(bot.polymarket.createOrder).toHaveBeenCalledWith({
                 marketId: 'p_m',
                 outcomeId: 'p_yes',
                 side: 'buy',
-                amount: 25, // 1000 / 40
+                amount: 11,
                 type: 'market'
             });
 
@@ -139,14 +139,63 @@ describe('ArbitrageBot', () => {
                 marketId: 'k_m',
                 outcomeId: 'k_no',
                 side: 'buy',
-                amount: 20, // 1000 / 50
+                amount: 11,
                 type: 'market'
             });
 
             // Verify State Update
             expect(bot.currentPosition).not.toBeNull();
-            expect(bot.currentPosition.shares.polymarket).toBe(25);
-            expect(bot.currentPosition.shares.kalshi).toBe(20);
+            expect(bot.currentPosition.shares.polymarket).toBe(11);
+            expect(bot.currentPosition.shares.kalshi).toBe(11);
+        });
+
+        test('should size both legs equally so the position is hedged and within budget', async () => {
+            bot.currentPosition = null;
+            bot.config.tradeAmountCents = 100;
+
+            const opportunity = {
+                outcome: 'Hedged Opp',
+                description: 'Buy YES Poly, Buy NO Kalshi',
+                profit: 1,
+                polymarketOutcome: { marketId: 'p_m', yesPrice: 42, noPrice: 58, yesId: 'p_yes', noId: 'p_no' },
+                kalshiOutcome: { marketId: 'k_m', yesPrice: 43, noPrice: 57, yesId: 'k_yes', noId: 'k_no' },
+                polymarketSide: 'YES',
+                kalshiSide: 'NO'
+            };
+
+            const success = await bot.executeArbitrage(opportunity);
+
+            expect(success).toBe(true);
+
+            // Both legs must trade the same number of contracts: floor(100 / (42 + 57)) = 1
+            const polyAmount = bot.polymarket.createOrder.mock.calls[0][0].amount;
+            const kalshiAmount = bot.kalshi.createOrder.mock.calls[0][0].amount;
+            expect(polyAmount).toBe(1);
+            expect(kalshiAmount).toBe(1);
+            expect(bot.currentPosition.shares.polymarket).toBe(bot.currentPosition.shares.kalshi);
+            expect(polyAmount * 42 + kalshiAmount * 57).toBeLessThanOrEqual(100);
+        });
+
+        test('should not place orders when the budget cannot cover one hedged pair', async () => {
+            bot.currentPosition = null;
+            bot.config.tradeAmountCents = 50;
+
+            const opportunity = {
+                outcome: 'Too Expensive',
+                description: 'Buy YES Poly, Buy NO Kalshi',
+                profit: 5,
+                polymarketOutcome: { marketId: 'p_m', yesPrice: 40, noPrice: 60, yesId: 'p_yes', noId: 'p_no' },
+                kalshiOutcome: { marketId: 'k_m', yesPrice: 50, noPrice: 50, yesId: 'k_yes', noId: 'k_no' },
+                polymarketSide: 'YES',
+                kalshiSide: 'NO'
+            };
+
+            const success = await bot.executeArbitrage(opportunity);
+
+            expect(success).toBe(false);
+            expect(bot.polymarket.createOrder).not.toHaveBeenCalled();
+            expect(bot.kalshi.createOrder).not.toHaveBeenCalled();
+            expect(bot.currentPosition).toBeNull();
         });
 
         test('should execute SELL orders correctly on exit', async () => {
